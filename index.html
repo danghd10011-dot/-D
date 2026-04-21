@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>3D Dungeon Knight</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Courier New', Courier, monospace; background: #000; }
+        #ui { position: absolute; top: 20px; left: 20px; color: #ff9800; padding: 15px; background: rgba(0,0,0,0.8); border: 2px solid #ff9800; border-radius: 5px; pointer-events: none; z-index: 10; }
+        .bar-container { margin-top: 5px; }
+        .bar { width: 200px; height: 10px; background: #333; border-radius: 5px; overflow: hidden; border: 1px solid #ff9800; }
+        #hp-bar { width: 100%; height: 100%; background: #ff1744; transition: width 0.2s; }
+        #skill-bar { width: 100%; height: 100%; background: #ffeb3b; }
+        #slam-bar { width: 100%; height: 100%; background: #ff5722; }
+        #score-text { margin-top: 8px; font-weight: bold; font-size: 18px; color: #ff9800; text-shadow: 0 0 5px #ff9800; }
+        #instructions { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); color: rgba(255,152,0,0.8); text-align: center; background: rgba(0,0,0,0.5); padding: 8px 20px; border-radius: 30px; }
+        #msg { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #ff1744; font-size: 50px; display: none; text-align: center; font-weight: bold; z-index: 20; text-shadow: 0 0 20px #ff1744; }
+        button { padding: 12px 25px; cursor: pointer; font-size: 20px; background: #ff9800; color: black; border: none; border-radius: 5px; margin-top: 20px; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div id="ui">
+        <div> SINH LỰC</div>
+        <div class="bar"><div id="hp-bar"></div></div>
+        <div class="bar-container">⚡ HỒI PHỤC (Phím E)</div>
+        <div class="bar"><div id="skill-bar"></div></div>
+        <div class="bar-container">☄️ GROUND SLAM (Phím F)</div>
+        <div class="bar"><div id="slam-bar"></div></div>
+        <div id="score-text">DIỆT QUÁI: <span id="score">0</span></div>
+    </div>
+    
+    <div id="instructions">
+        WASD: Di chuyển | SPACE: Nhảy | CLICK: Chém/Bắn | <b>F: SLAM</b> |  NÉ GAI ĐỎ
+    </div>
+
+    <div id="msg">TỬ TRẬN TRONG HẦM NGỤC<br><button onclick="location.reload()">HỒI SINH</button></div>
+
+    <script type="module">
+        import * as THREE from 'https://cdn.skypack.dev/three@0.136.0';
+
+       
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x050505); 
+        scene.fog = new THREE.FogExp2(0x1a1a1a, 0.06); 
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        let camDist = 9, camAzimuth = Math.PI, camElevation = 0.6;
+        
+        
+        scene.add(new THREE.AmbientLight(0x222222, 1)); 
+        
+        
+        const torchLight = new THREE.PointLight(0xffaa44, 2.5, 25);
+        torchLight.castShadow = true;
+        scene.add(torchLight);
+
+        
+        const floorGeo = new THREE.PlaneGeometry(300, 300);
+        
+        const floorMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.9, metalness: 0.1 });
+        const floor = new THREE.Mesh(floorGeo, floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        floor.receiveShadow = true;
+        scene.add(floor);
+        
+        // GridHelper tối hơn
+        scene.add(new THREE.GridHelper(300, 100, 0x444444, 0x111111));
+
+        // --- VẬT LIỆU GIÁP TỐI ---
+        const armorMat = new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.9, roughness: 0.3 });
+        const skinMat = new THREE.MeshStandardMaterial({ color: 0xd2a679 });
+        const goldMat = new THREE.MeshStandardMaterial({ color: 0xffaa00, metalness: 1 });
+        const gunMat = new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 0.8 });
+        const trapMat = new THREE.MeshStandardMaterial({ color: 0xff0000, emissive: 0x550000 }); // Màu đỏ bẫy
+
+        // --- NHÂN VẬT ---
+        const playerGroup = new THREE.Group();
+        const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.4), armorMat); pelvis.position.y = 0.8; playerGroup.add(pelvis);
+        const torso = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.6, 0.5), armorMat); torso.position.y = 1.25; playerGroup.add(torso);
+        const headGroup = new THREE.Group();
+        const head = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), skinMat);
+        const helmet = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), armorMat);
+        headGroup.add(head, helmet); headGroup.position.y = 1.75; playerGroup.add(headGroup);
+
+        const legGeo = new THREE.BoxGeometry(0.25, 0.7, 0.25);
+        const rightLeg = new THREE.Mesh(legGeo, armorMat); rightLeg.position.set(0.15, 0.4, 0); playerGroup.add(rightLeg);
+        const leftLeg = new THREE.Mesh(legGeo, armorMat); leftLeg.position.set(-0.15, 0.4, 0); playerGroup.add(leftLeg);
+
+        const leftArmGroup = new THREE.Group();
+        const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.7, 0.2), armorMat); leftArmGroup.add(leftArm);
+        const gunBody = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.6), gunMat); gunBody.rotation.x = Math.PI/2; gunBody.position.set(0, -0.3, 0.3); leftArmGroup.add(gunBody);
+        leftArmGroup.position.set(-0.45, 1.2, 0); playerGroup.add(leftArmGroup);
+
+        const rightArmGroup = new THREE.Group();
+        const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.7, 0.2), armorMat); rightArmGroup.add(rightArm);
+        const swordGroup = new THREE.Group();
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.4, 0.1), goldMat); blade.position.y = 0.6;
+        swordGroup.add(blade); swordGroup.position.set(0, -0.3, 0.1); swordGroup.rotation.x = -Math.PI / 2;
+        rightArmGroup.add(swordGroup); rightArmGroup.position.set(0.45, 1.2, 0); playerGroup.add(rightArmGroup);
+        
+        playerGroup.castShadow = true;
+        scene.add(playerGroup);
+
+        
+        const skillRing = new THREE.Mesh(new THREE.TorusGeometry(1, 0.05, 16, 100), new THREE.MeshBasicMaterial({ color: 0xffeb3b, transparent: true, opacity: 0 }));
+        skillRing.rotation.x = Math.PI / 2; scene.add(skillRing);
+
+       
+        const traps = [];
+        function spawnTrap(x, z) {
+            const trap = new THREE.Mesh(new THREE.ConeGeometry(0.3, 1, 4), trapMat);
+            trap.position.set(x, 0.3, z);
+            scene.add(trap);
+            traps.push(trap);
+        }
+        
+        for(let i=0; i<30; i++) {
+            spawnTrap((Math.random()-0.5)*100, (Math.random()-0.5)*100);
+        }
+
+        
+        let velocityV = 0, gravity = -28, jumpForce = 12, isGrounded = true;
+        let keys = {}, playerHp = 100, score = 0, isAttacking = false;
+        let skillCooldown = 0, slamCooldown = 0;
+        let isSlamming = false;
+        const monsters = [], bullets = [];
+        const clock = new THREE.Clock();
+
+        
+        let isLocked = false;
+        document.addEventListener('mousedown', (e) => { 
+            if(!isLocked) document.body.requestPointerLock(); 
+            else { if(e.button === 0) attack(); if(e.button === 2) shoot(); }
+        });
+        document.addEventListener('contextmenu', e => e.preventDefault());
+        document.addEventListener('pointerlockchange', () => { isLocked = document.pointerLockElement === document.body; });
+        document.addEventListener('mousemove', (e) => { if (isLocked) { camAzimuth -= e.movementX * 0.005; camElevation = Math.max(0.1, Math.min(1.3, camElevation + e.movementY * 0.005)); } });
+        document.addEventListener('keydown', e => {
+            keys[e.code] = true;
+            if (e.code === 'Space' && isGrounded && !isSlamming) { velocityV = jumpForce; isGrounded = false; }
+            if (e.code === 'KeyE' && skillCooldown <= 0) useNova();
+            if (e.code === 'KeyF' && slamCooldown <= 0 && !isSlamming) useGroundSlam();
+        });
+        document.addEventListener('keyup', e => keys[e.code] = false);
+
+        
+        function attack() {
+            if (isAttacking) return;
+            isAttacking = true;
+            let start = Date.now();
+            const anim = () => {
+                let p = (Date.now() - start) / 150;
+                if(p < 1) { rightArmGroup.rotation.x = Math.sin(p*Math.PI)*2.5; requestAnimationFrame(anim); }
+                else { rightArmGroup.rotation.x = 0; isAttacking = false; }
+            };
+            anim(); checkHit(4.5);
+        }
+
+        function shoot() {
+            const bullet = new THREE.Mesh(new THREE.SphereGeometry(0.15), new THREE.MeshBasicMaterial({ color: 0xffaa00 }));
+            const bulletPos = new THREE.Vector3(); gunBody.getWorldPosition(bulletPos); bullet.position.copy(bulletPos);
+            const direction = new THREE.Vector3(Math.sin(camAzimuth), 0, Math.cos(camAzimuth)).multiplyScalar(-1);
+            bullet.userData = { direction: direction, life: 1.5 };
+            scene.add(bullet); bullets.push(bullet);
+            leftArmGroup.rotation.x = -0.5; setTimeout(() => leftArmGroup.rotation.x = 0, 100);
+        }
+
+        function useGroundSlam() {
+            isSlamming = true; slamCooldown = 5; velocityV = 22; isGrounded = false;
+            setTimeout(() => { velocityV = -60; }, 400);
+        }
+
+        function useNova() {
+            skillCooldown = 3;
+            skillRing.position.copy(playerGroup.position); skillRing.position.y = 0.5;
+            skillRing.material.color.set(0xffaa44); // Màu cam lửa
+            let start = Date.now();
+            const anim = () => {
+                let p = (Date.now() - start) / 500;
+                if(p < 1) { let s = 1 + p * 18; skillRing.scale.set(s, s, 1); skillRing.material.opacity = 1 - p; checkHit(s); requestAnimationFrame(anim); }
+                else { skillRing.material.opacity = 0; }
+            };
+            anim();
+        }
+
+        function checkHit(range) {
+            for (let i = monsters.length - 1; i >= 0; i--) {
+                if (playerGroup.position.distanceTo(monsters[i].position) < range) {
+                    scene.remove(monsters[i]); monsters.splice(i, 1); score++; document.getElementById('score').innerText = score;
+                }
+            }
+        }
+
+        function spawnMonster() {
+           
+            const m = new THREE.Mesh(new THREE.IcosahedronGeometry(0.6, 0), new THREE.MeshStandardMaterial({ color: 0x442266, roughness: 0.8 }));
+            const a = Math.random()*Math.PI*2;
+            m.position.set(playerGroup.position.x + Math.cos(a)*30, 0.6, playerGroup.position.z + Math.sin(a)*30);
+            scene.add(m); monsters.push(m);
+        }
+
+        function animate() {
+            if (playerHp <= 0) { document.getElementById('msg').style.display = 'block'; return; }
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+            const time = clock.getElapsedTime();
+
+            if (isLocked) {
+                const speed = 9.5 * delta;
+                const forward = new THREE.Vector3(Math.sin(camAzimuth), 0, Math.cos(camAzimuth));
+                const right = new THREE.Vector3(Math.sin(camAzimuth-Math.PI/2), 0, Math.cos(camAzimuth-Math.PI/2));
+                if (keys['KeyW']) playerGroup.position.add(forward.clone().multiplyScalar(-speed));
+                if (keys['KeyS']) playerGroup.position.add(forward.clone().multiplyScalar(speed));
+                if (keys['KeyA']) playerGroup.position.add(right.clone().multiplyScalar(speed));
+                if (keys['KeyD']) playerGroup.position.add(right.clone().multiplyScalar(-speed));
+                playerGroup.rotation.y = camAzimuth;
+            }
+
+            
+            velocityV += gravity * delta;
+            playerGroup.position.y += velocityV * delta;
+            
+            if (playerGroup.position.y <= 0) {
+                if (isSlamming) { 
+                    isSlamming = false;
+                    skillRing.position.copy(playerGroup.position); skillRing.position.y = 0.2;
+                    skillRing.material.color.set(0xff1100); 
+                    let start = Date.now();
+                    const anim = () => {
+                        let p = (Date.now() - start) / 400;
+                        if(p < 1) { let s = 1 + p * 25; skillRing.scale.set(s, s, 1); skillRing.material.opacity = 1 - p; checkHit(s); requestAnimationFrame(anim); }
+                        else { skillRing.material.opacity = 0; }
+                    };
+                    anim();
+                }
+                playerGroup.position.y = 0; velocityV = 0; isGrounded = true;
+            }
+
+            
+            if (skillCooldown > 0) { skillCooldown -= delta; document.getElementById('skill-bar').style.width = ((3 - skillCooldown) / 3) * 100 + "%"; }
+            if (slamCooldown > 0) { slamCooldown -= delta; document.getElementById('slam-bar').style.width = ((5 - slamCooldown) / 5) * 100 + "%"; }
+
+           
+            bullets.forEach((b, i) => {
+                b.position.add(b.userData.direction.clone().multiplyScalar(28 * delta)); b.userData.life -= delta;
+                monsters.forEach((m, j) => { if(b.position.distanceTo(m.position) < 1.2) { scene.remove(m); monsters.splice(j,1); b.userData.life=0; score++; document.getElementById('score').innerText = score;} });
+                if(b.userData.life <= 0) { scene.remove(b); bullets.splice(i,1); }
+            });
+
+            
+            torchLight.position.copy(playerGroup.position);
+            torchLight.position.y += 1.8;
+            torchLight.intensity = 2.5 + Math.sin(time * 10) * 0.2; 
+
+            
+            camera.position.x = playerGroup.position.x + camDist * Math.sin(camAzimuth) * Math.cos(camElevation);
+            camera.position.y = playerGroup.position.y + camDist * Math.sin(camElevation) + 2.0;
+            camera.position.z = playerGroup.position.z + camDist * Math.cos(camAzimuth) * Math.cos(camElevation);
+            camera.lookAt(playerGroup.position.x, playerGroup.position.y + 1.2, playerGroup.position.z);
+
+            
+            monsters.forEach(m => {
+                m.position.add(playerGroup.position.clone().sub(m.position).normalize().multiplyScalar(5.5 * delta));
+                if(m.position.distanceTo(playerGroup.position) < 1.3){ playerHp -= 0.45; }
+            });
+            
+            traps.forEach(t => {
+                if(playerGroup.position.distanceTo(t.position) < 1.0 && isGrounded){
+                    playerHp -= 0.8; 
+                    t.material.emissive.set(0xff0000); 
+                    setTimeout(() => t.material.emissive.set(0x550000), 100);
+                }
+            });
+
+            
+            document.getElementById('hp-bar').style.width = playerHp + "%";
+
+            if(Math.random() < 0.04) spawnMonster();
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        window.addEventListener('resize', () => { camera.aspect = window.innerWidth/window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
+    </script>
+</body>
+</html>
